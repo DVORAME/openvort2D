@@ -28,123 +28,208 @@ def update_velocity_ti(xs: ti.types.ndarray(), ys: ti.types.ndarray(), signs: ti
                        vx: ti.types.ndarray(), vy: ti.types.ndarray(), shifts: ti.types.ndarray()):
     N = xs.shape[0]
     S = shifts.shape[0]
+    D = ti.cast(shifts[2], float)
+    inv_D = 1.0 / D
+    k_2pi = ti.cast(kappa / (2.0 * ti.math.pi), float)
     for j in range(N):
         if signs[j] == 0:
+            vx[j] = 0.0
+            vy[j] = 0.0
             continue
-        vx[j] = 0
-        vy[j] = 0
+        vx_j = ti.cast(0.0, float)
+        vy_j = ti.cast(0.0, float)
+        xj = ti.cast(xs[j], float)
+        yj = ti.cast(ys[j], float)
         for k in range(N):
+            sk = signs[k]
+            if sk == 0:
+                continue
+            fac = k_2pi * ti.cast(sk, float)
+            dx0 = xj - ti.cast(xs[k], float)
+            dy0 = yj - ti.cast(ys[k], float)
+            dx0 -= ti.round(dx0 * inv_D) * D
+            dy0 -= ti.round(dy0 * inv_D) * D
             for xshift in range(S):
+                sx = ti.cast(shifts[xshift], float)
                 for yshift in range(S):
-                    if k == j and shifts[xshift] == 0 and shifts[yshift] == 0:
+                    sy = ti.cast(shifts[yshift], float)
+                    if k == j and sx == 0.0 and sy == 0.0:
                         continue
-                    x_jk = xs[j] - xs[k] + shifts[xshift]
-                    y_jk = ys[j] - ys[k] + shifts[yshift]
-                    r2_jk = x_jk**2 + y_jk**2
-                    vx[j] += -kappa/2/3.14159/r2_jk*y_jk*signs[k]
-                    vy[j] += kappa/2/3.14159/r2_jk*x_jk*signs[k]
+                    x_jk = dx0 + sx
+                    y_jk = dy0 + sy
+                    r2_jk = x_jk * x_jk + y_jk * y_jk
+                    if r2_jk == 0.0:
+                        continue
+                    ir2 = fac / r2_jk
+                    vx_j -= y_jk * ir2
+                    vy_j += x_jk * ir2
+        vx[j] = vx_j
+        vy[j] = vy_j
 
 @ti.kernel
 def update_velocity_walls_ti(xs: ti.types.ndarray(), ys: ti.types.ndarray(), signs: ti.types.ndarray(),
-                             vx: ti.types.ndarray(), vy: ti.types.ndarray(), D: ti.types.float64):
+                             vx: ti.types.ndarray(), vy: ti.types.ndarray(), D_in: float):
     N = xs.shape[0]
+    D = ti.cast(D_in, float)
+    inv_D = 1.0 / D
+    k_2pi = ti.cast(kappa / (2.0 * ti.math.pi), float)
     for j in range(N):
         if signs[j] == 0:
+            vx[j] = 0.0
+            vy[j] = 0.0
             continue
-        vx[j] = 0
-        vy[j] = 0
+        vx_j = ti.cast(0.0, float)
+        vy_j = ti.cast(0.0, float)
+        xj = ti.cast(xs[j], float)
+        yj = ti.cast(ys[j], float)
         for k in range(N):
-            for xshift in range(-1, 2):
-                x_jk = xs[j] - xs[k] + xshift*D
+            sk = signs[k]
+            if sk == 0:
+                continue
+            fac = k_2pi * ti.cast(sk, float)
+            dx0 = xj - ti.cast(xs[k], float)
+            dx0 -= ti.round(dx0 * inv_D) * D
+            yk = ti.cast(ys[k], float)
+            y0 = yj - yk
+            y_up = yj - (2.0 * D - yk)
+            y_dn = yj + yk
+            y0_2 = y0 * y0
+            yup_2 = y_up * y_up
+            ydn_2 = y_dn * y_dn
+            for xshift in ti.static(range(-1, 2)):
+                x_jk = dx0 + xshift * D
+                x2 = x_jk * x_jk
 
                 # no shift
-                if k!=j or xshift!=0:
-                    y_jk = ys[j] - ys[k]
-                    r2_jk = x_jk**2 + y_jk**2
-                    vx[j] += -kappa/2/3.14159/r2_jk*y_jk*signs[k]
-                    vy[j] += kappa/2/3.14159/r2_jk*x_jk*signs[k]
+                if k != j or xshift != 0:
+                    r2_jk = x2 + y0_2
+                    if r2_jk > 0.0:
+                        ir2 = fac / r2_jk
+                        vx_j -= y0 * ir2
+                        vy_j += x_jk * ir2
 
                 #shift up
-                mirror_flip = -1
-                y_jk = ys[j] - (2*D - ys[k])
-                r2_jk = x_jk**2 + y_jk**2
-                vx[j] += -kappa/2/3.14159/r2_jk*y_jk*signs[k]*mirror_flip
-                vy[j] += kappa/2/3.14159/r2_jk*x_jk*signs[k]*mirror_flip
+                r2_up = x2 + yup_2
+                if r2_up > 0.0:
+                    ir2_up = fac / r2_up
+                    vx_j += y_up * ir2_up
+                    vy_j -= x_jk * ir2_up
                 
                 #shift down
-                mirror_flip = -1
-                y_jk = ys[j] + ys[k]
-                r2_jk = x_jk**2 + y_jk**2
-                vx[j] += -kappa/2/3.14159/r2_jk*y_jk*signs[k]*mirror_flip
-                vy[j] += kappa/2/3.14159/r2_jk*x_jk*signs[k]*mirror_flip
+                r2_dn = x2 + ydn_2
+                if r2_dn > 0.0:
+                    ir2_dn = fac / r2_dn
+                    vx_j += y_dn * ir2_dn
+                    vy_j -= x_jk * ir2_dn
+        vx[j] = vx_j
+        vy[j] = vy_j
 
 @ti.kernel
 def calculate_velocity_walls_ti(vort_xs: ti.types.ndarray(), vort_ys: ti.types.ndarray(), signs: ti.types.ndarray(),
                                 xs: ti.types.ndarray(), ys: ti.types.ndarray(),
-                                vx: ti.types.ndarray(), vy: ti.types.ndarray(), D: ti.types.float64):
+                                vx: ti.types.ndarray(), vy: ti.types.ndarray(), D_in: float):
     N = vort_xs.shape[0]
     M = xs.shape[0]
+    D = ti.cast(D_in, float)
+    inv_D = 1.0 / D
+    k_2pi = ti.cast(kappa / (2.0 * ti.math.pi), float)
     for j in range(M):
-        vx[j] = 0
-        vy[j] = 0
+        vx_j = ti.cast(0.0, float)
+        vy_j = ti.cast(0.0, float)
+        xj = ti.cast(xs[j], float)
+        yj = ti.cast(ys[j], float)
         for k in range(N):
-            if signs[k] == 0:
+            sk = signs[k]
+            if sk == 0:
                 continue
-            for xshift in range(-1, 2):
-                x_jk = xs[j] - vort_xs[k] + xshift*D
+            fac = k_2pi * ti.cast(sk, float)
+            dx0 = xj - ti.cast(vort_xs[k], float)
+            dx0 -= ti.round(dx0 * inv_D) * D
+            yk = ti.cast(vort_ys[k], float)
+            y0 = yj - yk
+            y_up = yj - (2.0 * D - yk)
+            y_dn = yj + yk
+            y0_2 = y0 * y0
+            yup_2 = y_up * y_up
+            ydn_2 = y_dn * y_dn
+            for xshift in ti.static(range(-1, 2)):
+                x_jk = dx0 + xshift * D
+                x2 = x_jk * x_jk
 
                 # no shift
-                y_jk = ys[j] - vort_ys[k]
-                r2_jk = x_jk**2 + y_jk**2
-                vx[j] += -kappa/2/3.14159/r2_jk*y_jk*signs[k]
-                vy[j] += kappa/2/3.14159/r2_jk*x_jk*signs[k]
+                r2_jk = x2 + y0_2
+                if r2_jk > 0.0:
+                    ir2 = fac / r2_jk
+                    vx_j -= y0 * ir2
+                    vy_j += x_jk * ir2
 
                 #shift up
-                mirror_flip = -1
-                y_jk = ys[j] - (2*D - vort_ys[k])
-                r2_jk = x_jk**2 + y_jk**2
-                vx[j] += -kappa/2/3.14159/r2_jk*y_jk*signs[k]*mirror_flip
-                vy[j] += kappa/2/3.14159/r2_jk*x_jk*signs[k]*mirror_flip
+                r2_up = x2 + yup_2
+                if r2_up > 0.0:
+                    ir2_up = fac / r2_up
+                    vx_j += y_up * ir2_up
+                    vy_j -= x_jk * ir2_up
                 
                 #shift down
-                mirror_flip = -1
-                y_jk = ys[j] + vort_ys[k]
-                r2_jk = x_jk**2 + y_jk**2
-                vx[j] += -kappa/2/3.14159/r2_jk*y_jk*signs[k]*mirror_flip
-                vy[j] += kappa/2/3.14159/r2_jk*x_jk*signs[k]*mirror_flip
+                r2_dn = x2 + ydn_2
+                if r2_dn > 0.0:
+                    ir2_dn = fac / r2_dn
+                    vx_j += y_dn * ir2_dn
+                    vy_j -= x_jk * ir2_dn
+        vx[j] = vx_j
+        vy[j] = vy_j
 
 @ti.kernel
-def annihilate_ti(xs: ti.types.ndarray(), ys: ti.types.ndarray(), 
+def annihilate_ti(xs: ti.types.ndarray(), ys: ti.types.ndarray(),
+                  vx: ti.types.ndarray(), vy: ti.types.ndarray(),
                   signs: ti.types.ndarray(dtype=ti.int64), shifts: ti.types.ndarray(),
-                  a0: float, to_annihilate: ti.types.ndarray()) -> int:
+                  a0_in: float, dt_in: float, to_annihilate: ti.types.ndarray()) -> int:
     N = xs.shape[0]
-    S = shifts.shape[0]
+    D = ti.cast(shifts[2], float)
+    inv_D = 1.0 / D
+    a0 = ti.cast(a0_in, float)
+    dt = ti.cast(dt_in, float)
+    a0_sq = a0 * a0
 
     for j in range(N):
         to_annihilate[j] = 0
 
     # ti.loop_config(serialize=True)
     for j in range(N):
-        if signs[j] == 0:
+        sj = signs[j]
+        if sj == 0:
             continue
+        xj = ti.cast(xs[j], float)
+        yj = ti.cast(ys[j], float)
+        vxj = ti.cast(vx[j], float)
+        vyj = ti.cast(vy[j], float)
         move_on = False
         for k in range(j+1, N):
-            if signs[k] == 0 or signs[j] == signs[k]:
+            sk = signs[k]
+            if sk == 0 or sj == sk:
                 continue
-            for xshift in range(S):
-                for yshift in range(S):
-                    x_jk = xs[k] - xs[j] + shifts[xshift]
-                    y_jk = ys[k] - ys[j] + shifts[yshift]
-                    r_jk = ti.sqrt(x_jk**2 + y_jk**2)
-                    if r_jk < a0:
-                        to_annihilate[j] += 1
-                        to_annihilate[k] += 1
-                        move_on = True
-                        break
-                if move_on:
-                    break
-            if move_on:
+            y_jk = ti.cast(ys[k], float) - yj
+            y_jk -= ti.round(y_jk * inv_D) * D
+            dy_step = (ti.cast(vy[k], float) - vyj) * dt
+            if ti.abs(y_jk) > a0 + ti.abs(dy_step):
+                continue
+            x_jk = ti.cast(xs[k], float) - xj
+            x_jk -= ti.round(x_jk * inv_D) * D
+            dx_step = (ti.cast(vx[k], float) - vxj) * dt
+            if ti.abs(x_jk) > a0 + ti.abs(dx_step):
+                continue
+            d2 = dx_step * dx_step + dy_step * dy_step
+            tau = ti.cast(0.0, float)
+            if d2 > 0.0:
+                tau = ti.math.clamp((x_jk * dx_step + y_jk * dy_step) / d2, 0.0, 1.0)
+            r2_min = (x_jk - tau * dx_step)**2 + (y_jk - tau * dy_step)**2
+            if r2_min < a0_sq:
+                ti.atomic_add(to_annihilate[j], 1)
+                ti.atomic_add(to_annihilate[k], 1)
+                move_on = True
                 break
+        if move_on:
+            continue
     
     OK = True
     for j in range(N):
@@ -158,58 +243,93 @@ def annihilate_ti(xs: ti.types.ndarray(), ys: ti.types.ndarray(),
     else:
         ti.loop_config(serialize=True)
         for j in range(N):
-            if signs[j] == 0:
+            sj = signs[j]
+            if sj == 0 or to_annihilate[j] == 0:
                 continue
+            xj = ti.cast(xs[j], float)
+            yj = ti.cast(ys[j], float)
+            vxj = ti.cast(vx[j], float)
+            vyj = ti.cast(vy[j], float)
             move_on = False
             for k in range(N):
                 if k == j:
                     continue
-                if signs[k] == 0 or signs[j] == signs[k]:
+                sk = signs[k]
+                if sk == 0 or sj == sk:
                     continue
-                for xshift in range(S):
-                    for yshift in range(S):
-                        x_jk = xs[k] - xs[j] + shifts[xshift]
-                        y_jk = ys[k] - ys[j] + shifts[yshift]
-                        r_jk = ti.sqrt(x_jk**2 + y_jk**2)
-                        if r_jk < a0:
-                            signs[j] = 0
-                            signs[k] = 0
-                            move_on = True
-                            break
-                    if move_on:
-                        break
-                if move_on:
+                y_jk = ti.cast(ys[k], float) - yj
+                y_jk -= ti.round(y_jk * inv_D) * D
+                dy_step = (ti.cast(vy[k], float) - vyj) * dt
+                if ti.abs(y_jk) > a0 + ti.abs(dy_step):
+                    continue
+                x_jk = ti.cast(xs[k], float) - xj
+                x_jk -= ti.round(x_jk * inv_D) * D
+                dx_step = (ti.cast(vx[k], float) - vxj) * dt
+                if ti.abs(x_jk) > a0 + ti.abs(dx_step):
+                    continue
+                d2 = dx_step * dx_step + dy_step * dy_step
+                tau = ti.cast(0.0, float)
+                if d2 > 0.0:
+                    tau = ti.math.clamp((x_jk * dx_step + y_jk * dy_step) / d2, 0.0, 1.0)
+                r2_min = (x_jk - tau * dx_step)**2 + (y_jk - tau * dy_step)**2
+                if r2_min < a0_sq:
+                    signs[j] = 0
+                    signs[k] = 0
+                    move_on = True
                     break
+            if move_on:
+                continue
     return OK
 
 @ti.kernel
-def annihilate_walls_ti(xs: ti.types.ndarray(), ys: ti.types.ndarray(), 
+def annihilate_walls_ti(xs: ti.types.ndarray(), ys: ti.types.ndarray(),
+                        vx: ti.types.ndarray(), vy: ti.types.ndarray(),
                         signs: ti.types.ndarray(dtype=ti.int64), shifts: ti.types.ndarray(),
-                        a0: float, to_annihilate: ti.types.ndarray()) -> int:
+                        a0_in: float, dt_in: float, to_annihilate: ti.types.ndarray()) -> int:
     N = xs.shape[0]
-    S = shifts.shape[0]
+    D = ti.cast(shifts[2], float)
+    inv_D = 1.0 / D
+    a0 = ti.cast(a0_in, float)
+    dt = ti.cast(dt_in, float)
+    a0_sq = a0 * a0
 
     for j in range(N):
         to_annihilate[j] = 0
 
     for j in range(N):
-        if signs[j] == 0:
+        sj = signs[j]
+        if sj == 0:
             continue
+        xj = ti.cast(xs[j], float)
+        yj = ti.cast(ys[j], float)
+        vxj = ti.cast(vx[j], float)
+        vyj = ti.cast(vy[j], float)
         move_on = False
         for k in range(j+1, N):
-            if signs[k] == 0 or signs[j] == signs[k]:
+            sk = signs[k]
+            if sk == 0 or sj == sk:
                 continue
-            for xshift in range(S):
-                x_jk = xs[k] - xs[j] + shifts[xshift]
-                y_jk = ys[k] - ys[j]
-                r_jk = ti.sqrt(x_jk**2 + y_jk**2)
-                if r_jk < a0:
-                    to_annihilate[j] += 1
-                    to_annihilate[k] += 1
-                    move_on = True
-                    break
-            if move_on:
+            y_jk = ti.cast(ys[k], float) - yj
+            dy_step = (ti.cast(vy[k], float) - vyj) * dt
+            if ti.abs(y_jk) > a0 + ti.abs(dy_step):
+                continue
+            x_jk = ti.cast(xs[k], float) - xj
+            x_jk -= ti.round(x_jk * inv_D) * D
+            dx_step = (ti.cast(vx[k], float) - vxj) * dt
+            if ti.abs(x_jk) > a0 + ti.abs(dx_step):
+                continue
+            d2 = dx_step * dx_step + dy_step * dy_step
+            tau = ti.cast(0.0, float)
+            if d2 > 0.0:
+                tau = ti.math.clamp((x_jk * dx_step + y_jk * dy_step) / d2, 0.0, 1.0)
+            r2_min = (x_jk - tau * dx_step)**2 + (y_jk - tau * dy_step)**2
+            if r2_min < a0_sq:
+                ti.atomic_add(to_annihilate[j], 1)
+                ti.atomic_add(to_annihilate[k], 1)
+                move_on = True
                 break
+        if move_on:
+            continue
     
     OK = True
     for j in range(N):
@@ -223,31 +343,48 @@ def annihilate_walls_ti(xs: ti.types.ndarray(), ys: ti.types.ndarray(),
     else:
         ti.loop_config(serialize=True)
         for j in range(N):
-            if signs[j] == 0:
+            sj = signs[j]
+            if sj == 0 or to_annihilate[j] == 0:
                 continue
+            xj = ti.cast(xs[j], float)
+            yj = ti.cast(ys[j], float)
+            vxj = ti.cast(vx[j], float)
+            vyj = ti.cast(vy[j], float)
             move_on = False
             for k in range(N):
                 if k == j:
                     continue
-                if signs[k] == 0 or signs[j] == signs[k]:
+                sk = signs[k]
+                if sk == 0 or sj == sk:
                     continue
-                for xshift in range(S):
-                    x_jk = xs[k] - xs[j] + shifts[xshift]
-                    y_jk = ys[k] - ys[j]
-                    r_jk = ti.sqrt(x_jk**2 + y_jk**2)
-                    if r_jk < a0:
-                        signs[j] = 0
-                        signs[k] = 0
-                        move_on = True
-                        break
-                if move_on:
+                y_jk = ti.cast(ys[k], float) - yj
+                dy_step = (ti.cast(vy[k], float) - vyj) * dt
+                if ti.abs(y_jk) > a0 + ti.abs(dy_step):
+                    continue
+                x_jk = ti.cast(xs[k], float) - xj
+                x_jk -= ti.round(x_jk * inv_D) * D
+                dx_step = (ti.cast(vx[k], float) - vxj) * dt
+                if ti.abs(x_jk) > a0 + ti.abs(dx_step):
+                    continue
+                d2 = dx_step * dx_step + dy_step * dy_step
+                tau = ti.cast(0.0, float)
+                if d2 > 0.0:
+                    tau = ti.math.clamp((x_jk * dx_step + y_jk * dy_step) / d2, 0.0, 1.0)
+                r2_min = (x_jk - tau * dx_step)**2 + (y_jk - tau * dy_step)**2
+                if r2_min < a0_sq:
+                    signs[j] = 0
+                    signs[k] = 0
+                    move_on = True
                     break
+            if move_on:
+                continue
     
     #now annihilate on walls
     for k in range(N):
         if signs[k] == 0:
             continue
-        if ys[k] < a0 or shifts[2] - ys[k] < a0:
+        yk = ti.cast(ys[k], float)
+        if yk < a0 or D - yk < a0:
             signs[k] = 0
     return OK
         
@@ -269,8 +406,10 @@ class VortexPoints:
         self.ys += rand(N)*D
         self.vx = np.zeros_like(self.xs)
         self.vy = np.zeros_like(self.ys)
-        self.signs = np.ones(N, dtype=int)
-        self.signs[int(N/2):] = -1
+        self.signs = np.zeros(N, dtype=int)
+        n_half = int(N // 2)
+        self.signs[:n_half] = 1
+        self.signs[n_half:2*n_half] = -1
         self.vpin = vpin
         self.pin_type = pin_type
 
@@ -297,21 +436,22 @@ class VortexPoints:
                 print(f"initializing polarized {polarization_type}, {polarization}")
                 npos = int(0.5*polarization*N)
                 nneg = npos
-                nrest = N - npos - nneg
+                nrest_half = int((N - npos - nneg) // 2)
                 self.xs[:npos] = (rand(npos) + 1)*D/2
                 self.signs[:npos] = +1
                 self.xs[npos:(npos+nneg)] = rand(nneg)*D/2
                 self.signs[npos:(npos+nneg)] = -1
-                self.signs[(npos+nneg):(npos+nneg+int(nrest/2))] = +1
-                self.signs[(npos+nneg+int(nrest/2)):] = -1
+                self.signs[(npos+nneg):(npos+nneg+nrest_half)] = +1
+                self.signs[(npos+nneg+nrest_half):(npos+nneg+2*nrest_half)] = -1
+                self.signs[(npos+nneg+2*nrest_half):] = 0
             case 'dipole':
                 print("initializing dipole")
-                N_random = int(N*(1 - polarization))
-                N_dipole = int(N*polarization)
+                n2 = int(N*polarization) // 2
+                N_dipole = 2 * n2
+                n_rand_half = int((N - N_dipole) // 2)
 
                 #the polarized part
                 x0 = D*np.sqrt(2)/3/2
-                n2 = int(N_dipole/2)
                 self.xs[:n2] = D/2 - x0 + randn(n2)*D/10
                 self.ys[:n2] = D/2 - x0 + randn(n2)*D/10
                 self.signs[:n2] = 1
@@ -320,45 +460,54 @@ class VortexPoints:
                 self.signs[n2:N_dipole] = -1
 
                 #the random part, positions are already random
-                self.signs[N_dipole:int(N_dipole + N_random/2)] = +1
-                self.signs[int(N_dipole + N_random/2):] = -1
+                self.signs[N_dipole:(N_dipole + n_rand_half)] = +1
+                self.signs[(N_dipole + n_rand_half):(N_dipole + 2*n_rand_half)] = -1
+                self.signs[(N_dipole + 2*n_rand_half):] = 0
 
                 self.coerce()
+                self.trim()
             case 'grid':
-                n_bunch = int(N/gridx/gridy)
+                n_bunch = int(N // (gridx * gridy))
                 sigma_x = D/gridx
                 sigma_y = D/gridy
                 n = 0
                 for j in range(gridy):
                     sign = 1 - 2*int(j % 2)
                     for k in range(gridx):
-                        cy = (j + 0.5*int((gridy+1)%2))*sigma_y
-                        cx = (k + 0.5*int((gridx+1)%2))*sigma_x
+                        cy = (j + 0.5)*sigma_y
+                        cx = (k + 0.5)*sigma_x
                         self.xs[n:(n+n_bunch)] = cx + randn(n_bunch)*sigma_x/grid_div
                         self.ys[n:(n+n_bunch)] = cy + randn(n_bunch)*sigma_y/grid_div
                         self.signs[n:(n+n_bunch)] = sign
                         sign *= -1
                         n += n_bunch
+                self.signs[n:] = 0
+                self.coerce()
                 self.trim()
             case 'pairs':
                 sigma = D/grid_div
-                npos = int(N/2)
+                npos = int(N // 2)
                 nneg = npos
                 self.xs[:npos] = rand(npos)*D
-                self.xs[npos:] = self.xs[:npos] + randn(nneg)*sigma
+                self.xs[npos:(2*npos)] = self.xs[:npos] + randn(nneg)*sigma
                 self.ys[:npos] = rand(npos)*D
-                self.ys[npos:] = self.ys[:npos] + randn(nneg)*sigma
+                self.ys[npos:(2*npos)] = self.ys[:npos] + randn(nneg)*sigma
                 self.signs[:npos] = +1
-                self.signs[npos:] = -1
+                self.signs[npos:(2*npos)] = -1
+                self.signs[(2*npos):] = 0
                 self.coerce()
+                self.trim()
             case _:
                 raise ValueError("Unknown polarization type.")
         self.shifts = np.array([-D, 0, D])
-        self.to_annihilate = np.zeros(N)
+        self.to_annihilate = np.zeros(N, dtype=int)
         self.t = 0
         self.step_n = 0
+        self.last_dt = 0.0
         self.omega = 0
         self.A = 0
+        self.coerce()
+        self.annihilate()
     
     def uniform_probe_v(self):
         probe_vx = self.probe_v*np.cos(2*np.pi*self.probe_v_freq*self.t)
@@ -367,8 +516,8 @@ class VortexPoints:
     def grid_probe_v(self):
         amplitude = self.probe_grid_v*np.cos(2*np.pi*self.probe_v_freq*self.t)
         n, k = self.probe_grid
-        spatial_x = n*np.cos(np.pi/self.D*n*self.xs)*np.cos(np.pi/self.D*k*self.ys)
-        spatial_y = -k*np.sin(np.pi/self.D*n*self.xs)*np.sin(np.pi/self.D*k*self.ys)
+        spatial_x = k*np.sin(np.pi/self.D*n*self.xs)*np.cos(np.pi/self.D*k*self.ys)
+        spatial_y = -n*np.cos(np.pi/self.D*n*self.xs)*np.sin(np.pi/self.D*k*self.ys)
         return amplitude*spatial_x, amplitude*spatial_y
     
     def combined_probe_v(self):
@@ -389,28 +538,34 @@ class VortexPoints:
             update_velocity_ti(self.xs, self.ys, self.signs, self.vx, self.vy, self.shifts)
         
         probe_vx, probe_vy = self._probe_v()
-        self.vx += probe_vx
-        self.vy += probe_vy
+        active = self.signs != 0
+        self.vx = np.where(active, self.vx + probe_vx, 0.0)
+        self.vy = np.where(active, self.vy + probe_vy, 0.0)
     
     def dissipation(self, alpha=0.1, alphap=0):
+        if self.pin_type == 'none' or self.vpin <= 0:
+            if self.pin_type not in ('threshold', 'drag', 'none'):
+                raise ValueError(f"Unknown pin type, {self.pin_type}.")
+            mf_vx = self.vx + alpha*self.vy*self.signs - alphap*self.vx
+            mf_vy = self.vy - alpha*self.vx*self.signs - alphap*self.vy
+            self.vx = mf_vx
+            self.vy = mf_vy
+            return
+
         v2 = self.vx**2 + self.vy**2
         inv_beta2 = v2/self.vpin**2
         depinned = inv_beta2 > 1
-        # x = 1/Gamma
-        x = np.where(depinned, np.sqrt(inv_beta2 - 1), 0)
-        alpha_hat = x*(alpha**2 + alpha*x + alphap**2 - 2*alphap + 1)
-        alpha_hat /= (alpha**2 + 2*alpha*x + alphap**2 - 2*alphap + x**2 + 1)
-        alphap_hat = (alpha**2 + 2*alpha*x + alphap**2 + alphap*x**2 - 2*alphap + 1)
-        alphap_hat /= (alpha**2 + 2*alpha*x + alphap**2 - 2*alphap + x**2 + 1)
         if self.pin_type == 'threshold':
             mf_vx = np.where(depinned, self.vx + alpha*self.vy*self.signs - alphap*self.vx, 0)
             mf_vy = np.where(depinned, self.vy - alpha*self.vx*self.signs - alphap*self.vy, 0)
         elif self.pin_type == 'drag':
+            # x = 1/Gamma
+            x = np.sqrt(np.where(depinned, inv_beta2 - 1, 0))
+            denom = alpha**2 + 2*alpha*x + alphap**2 - 2*alphap + x**2 + 1
+            alpha_hat = x*(alpha**2 + alpha*x + alphap**2 - 2*alphap + 1) / denom
+            alphap_hat = (alpha**2 + 2*alpha*x + alphap**2 + alphap*x**2 - 2*alphap + 1) / denom
             mf_vx = np.where(depinned, self.vx + alpha_hat*self.vy*self.signs - alphap_hat*self.vx, 0)
             mf_vy = np.where(depinned, self.vy - alpha_hat*self.vx*self.signs - alphap_hat*self.vy, 0)
-        elif self.pin_type == 'none':
-            mf_vx = self.vx + alpha*self.vy*self.signs - alphap*self.vx
-            mf_vy = self.vy - alpha*self.vx*self.signs - alphap*self.vy
         else:
             raise ValueError(f"Unknown pin type, {self.pin_type}.")
 
@@ -418,22 +573,34 @@ class VortexPoints:
         self.vy = mf_vy
     
     def annihilate(self):
+        dt = getattr(self, 'last_dt', 0.0)
+        if len(self.to_annihilate) != len(self.xs):
+            self.to_annihilate = np.zeros(len(self.xs), dtype=int)
         if self.walls:
-            annihilate_walls_ti(self.xs, self.ys, self.signs, self.shifts, self.a0, self.to_annihilate)
+            annihilate_walls_ti(self.xs, self.ys, self.vx, self.vy, self.signs, self.shifts, self.a0, dt, self.to_annihilate)
         else:
-            annihilate_ti(self.xs, self.ys, self.signs, self.shifts, self.a0, self.to_annihilate)
+            annihilate_ti(self.xs, self.ys, self.vx, self.vy, self.signs, self.shifts, self.a0, dt, self.to_annihilate)
+        self.last_dt = 0.0
     
     def inject(self, npairs):
         stepping = self.D/(2*npairs)
         posy = np.linspace(0, self.D-stepping, npairs) + np.random.randn(npairs)*self.D/100
         negy = np.linspace(stepping, self.D, npairs) + np.random.randn(npairs)*self.D/100
+        if self.walls:
+            posy = np.clip(posy, self.a0, self.D - self.a0)
+            negy = np.clip(negy, self.a0, self.D - self.a0)
+        else:
+            posy = np.mod(posy, self.D)
+            negy = np.mod(negy, self.D)
 
         free = np.sum(self.signs == 0)
-        if free > 2*npairs:
+        if free >= 2*npairs:
             ixfree = np.where(self.signs == 0)[0]
             self.ys[ixfree[:npairs]] = posy
             self.ys[ixfree[npairs:(2*npairs)]] = negy
             self.xs[ixfree[:(2*npairs)]] = self.D/2
+            self.vx[ixfree[:(2*npairs)]] = 0
+            self.vy[ixfree[:(2*npairs)]] = 0
             self.signs[ixfree[:npairs]] = 1
             self.signs[ixfree[npairs:(2*npairs)]] = -1
             return
@@ -450,12 +617,13 @@ class VortexPoints:
         self.signs = np.append(self.signs, -np.ones_like(negy, dtype=int))
 
         self.N += 2*npairs
-        self.to_annihilate = np.zeros(self.N)
+        self.to_annihilate = np.zeros(self.N, dtype=int)
 
     def step(self, dt):
         self.xs += self.vx*dt
         self.ys += self.vy*dt
         self.t += dt
+        self.last_dt = dt
         self.step_n += 1
         if self.step_n % 100 == 0:
             self.cleanup()
@@ -475,23 +643,9 @@ class VortexPoints:
         # This function ensures all point coordinates are wrapped into the [0, D) interval, 
         # simulating periodic boundaries (like a torus).
 
-        while True:
-            coerced = 0
-            for j in range(self.N):
-                if self.xs[j] > self.D:
-                    self.xs[j] -= self.D
-                    coerced += 1
-                if self.ys[j] > self.D:
-                    self.ys[j] -= self.D
-                    coerced += 1
-                if self.xs[j] < 0:
-                    self.xs[j] += self.D
-                    coerced += 1
-                if self.ys[j] < 0:
-                    self.ys[j] += self.D
-                    coerced += 1
-            if coerced == 0:
-                break
+        self.xs = np.mod(self.xs, self.D)
+        if not self.walls:
+            self.ys = np.mod(self.ys, self.D)
     
     def cleanup(self):
         """
@@ -504,19 +658,21 @@ class VortexPoints:
         self.vy = self.vy[ix_nonzero]
         self.signs = self.signs[ix_nonzero]
         self.N = len(self.xs)
+        self.to_annihilate = np.zeros(self.N, dtype=int)
     
     def trim(self):
         """
         Trims the points, which the random initial condition placed outside of the simulation domain.
         """
-        for j in range(self.N):
-            if self.xs[j] > self.D or self.xs[j] < 0:
-                self.signs[j] = 0
-            if self.ys[j] > self.D or self.ys[j] < 0:
-                self.signs[j] = 0
+        self.xs = np.mod(self.xs, self.D)
+        if self.walls:
+            out_of_bounds = (self.ys > self.D) | (self.ys < 0)
+            self.signs[out_of_bounds] = 0
+        else:
+            self.ys = np.mod(self.ys, self.D)
     
     def check(self):
         if not self.walls:
-            v = sum(self.signs)
+            v = int(self.signs.sum())
             if abs(v) > 0:
                 raise RuntimeError("nonzero vorticity")

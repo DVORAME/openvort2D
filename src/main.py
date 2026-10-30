@@ -88,7 +88,7 @@ if __name__ == '__main__':
     if args.gpu:
         ti.init(ti.gpu)
     else:
-        ti.init(ti.cpu)
+        ti.init(ti.cpu, default_fp=ti.f64)
     
     base_output = output
     suffix_k = 1 
@@ -107,12 +107,14 @@ if __name__ == '__main__':
         vp = restart_file['arr_0'].item()
         if not hasattr(vp, 'step_n'):
             vp.step_n = 0
+        if not hasattr(vp, 'last_dt'):
+            vp.last_dt = 0.0
         Lfile_mode = 'a'
         frame = len(vp_files)
     else:
         os.makedirs(output)    
         vp = VortexPoints(args.N, D, polarization=args.polarization, polarization_type=args.polarization_type,
-                          walls=args.walls, vpin=args.pinning_v,
+                          walls=args.walls, vpin=args.pinning_v, pin_type=args.pin_type,
                           probe_v=args.probe_v, probe_v_freq=args.probe_v_freq,
                           gridx=args.gridx, gridy=args.gridy, grid_div=args.grid_sigma_div,
                           probe_type=args.probe_type, probe_grid=args.probe_grid, probe_grid_v=args.probe_grid_v)
@@ -125,10 +127,10 @@ if __name__ == '__main__':
     pos, = ax.plot(vp.xs[vp.signs > 0], vp.ys[vp.signs > 0], 'o', color='r', ms=2)
     neg, = ax.plot(vp.xs[vp.signs < 0], vp.ys[vp.signs < 0], 'o', color='b', ms=2)
     dt = args.dt
-    last_inject = 0
-    it = 0
-    save_rate = args.save_every
-    save_countdown = 0
+    last_inject = vp.t
+    it = vp.step_n
+    save_rate = args.save_every * ((1 + args.variable_save_rate) ** frame)
+    save_countdown = int(save_rate) if args.restart else 0
     with open(f'{output}/L_t.txt', Lfile_mode) as Lfile:
         while True:
             if args.inject and vp.t - last_inject > 0.0005:
@@ -144,15 +146,20 @@ if __name__ == '__main__':
             vp.annihilate()
             vp.check()
             vp.coerce()
-            pos.set_xdata(vp.xs[vp.signs > 0])
-            pos.set_ydata(vp.ys[vp.signs > 0])
-            neg.set_xdata(vp.xs[vp.signs < 0])
-            neg.set_ydata(vp.ys[vp.signs < 0])
             if not args.no_plot:
+                pos.set_xdata(vp.xs[vp.signs > 0])
+                pos.set_ydata(vp.ys[vp.signs > 0])
+                neg.set_xdata(vp.xs[vp.signs < 0])
+                neg.set_ydata(vp.ys[vp.signs < 0])
                 plt.pause(0.001)
-            N = abs(vp.signs).sum()
-            print(it, vp.t, N, vp.N, sum(vp.signs))
+            N = int(np.abs(vp.signs).sum())
+            print(it, vp.t, N, vp.N, int(vp.signs.sum()))
             if save_countdown == 0 and save:
+                if args.no_plot:
+                    pos.set_xdata(vp.xs[vp.signs > 0])
+                    pos.set_ydata(vp.ys[vp.signs > 0])
+                    neg.set_xdata(vp.xs[vp.signs < 0])
+                    neg.set_ydata(vp.ys[vp.signs < 0])
                 Lfile.write(f"{it}\t{vp.t}\t{N}\n")
                 Lfile.flush()
                 fig.savefig(f'{output}/frame{frame:08d}.png')
