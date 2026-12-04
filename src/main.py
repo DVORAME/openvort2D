@@ -93,8 +93,8 @@ if __name__ == '__main__':
 						help="Probe flow type. Options: 'uniform' (constant across space), 'grid' (spatially varying), 'combined', 'harmonic'.")
 	parser.add_argument('--probe-grid', type=int, nargs=2, default=[0,0], help='Integer wave numbers (n,k) used by grid probe flow.')
 	parser.add_argument('--probe-grid-v', type=float, default=0, help='Amplitude for spatial grid probe flow.')
-	parser.add_argument('--probe-harmonic-n', type=int, default=0, help='Radial wave number for harmonic probe flow.')
-	parser.add_argument('--probe-harmonic-k', type=int, default=1, help='Azimuthal wave number for harmonic probe flow.')
+	parser.add_argument('--probe-harmonic-m', type=int, default=0, help='Radial wave number for harmonic probe flow.')
+	parser.add_argument('--probe-harmonic-n', type=int, default=1, help='Azimuthal wave number for harmonic probe flow.')
 
 	parser.add_argument('--inject', action='store_true', help='Enable periodic injection of vortex-antivortex pairs.')
 	
@@ -176,8 +176,8 @@ if __name__ == '__main__':
 		vp.probe_v_freq = args.probe_v_freq
 		vp.probe_grid = args.probe_grid
 		vp.probe_grid_v = args.probe_grid_v
+		vp.probe_harmonic_m = args.probe_harmonic_m
 		vp.probe_harmonic_n = args.probe_harmonic_n
-		vp.probe_harmonic_k = args.probe_harmonic_k
 		match args.probe_type:
 			case 'uniform':
 				vp._probe_v = vp.uniform_probe_v
@@ -207,7 +207,7 @@ if __name__ == '__main__':
 						  probe_v=args.probe_v, probe_v_freq=args.probe_v_freq,
 						  gridx=args.gridx, gridy=args.gridy, grid_div=args.grid_sigma_div,
 						  probe_type=args.probe_type, probe_grid=args.probe_grid, probe_grid_v=args.probe_grid_v,
-						  probe_harmonic_n=args.probe_harmonic_n, probe_harmonic_k=args.probe_harmonic_k)
+						  probe_harmonic_m=args.probe_harmonic_m, probe_harmonic_n=args.probe_harmonic_n)
 		file_mode='w'
 		frame = 0
 	
@@ -246,7 +246,7 @@ if __name__ == '__main__':
 	save_countdown = 0
 	if not args.restart:
 		with open(os.path.join(output, 'info.txt'), 'w') as file:
-			file.write(f"{{'N' : '{args.N}','dt' : '{args.dt}','tmax' : '{args.tmax}','alpha' : '{args.alpha}','alphap' : '{args.alphap}','pinning_v' : '{vpin}','pinning_v_ex' : '{args.pinning_v_ex}','pin_type' : '{args.pin_type}','D' : '{args.D}','walls' : '{args.walls}','circle' : '{args.circle}','omega' : '{args.omega}','omega_ex' : '{args.omega_ex}','polarization' : '{args.polarization}','polarization_type' : '{args.polarization_type}','gridx' : '{args.gridx}','gridy' : '{args.gridy}','grid_sigma_div' : '{args.grid_sigma_div}','probe_v' : '{args.probe_v}','probe_v_freq' : '{args.probe_v_freq}','probe_type' : '{args.probe_type}','probe_grid' : ({args.probe_grid[0]},{args.probe_grid[1]}),'probe_grid_v' : '{args.probe_grid_v}','probe_harmonic_mode' : '({args.probe_harmonic_n},{args.probe_harmonic_k})','inject' : '{args.inject}'}}\n")
+			file.write(f"{{'N' : '{args.N}','dt' : '{args.dt}','tmax' : '{args.tmax}','alpha' : '{args.alpha}','alphap' : '{args.alphap}','pinning_v' : '{vpin}','pinning_v_ex' : '{args.pinning_v_ex}','pin_type' : '{args.pin_type}','D' : '{args.D}','walls' : '{args.walls}','circle' : '{args.circle}','omega' : '{args.omega}','omega_ex' : '{args.omega_ex}','polarization' : '{args.polarization}','polarization_type' : '{args.polarization_type}','gridx' : '{args.gridx}','gridy' : '{args.gridy}','grid_sigma_div' : '{args.grid_sigma_div}','probe_v' : '{args.probe_v}','probe_v_freq' : '{args.probe_v_freq}','probe_type' : '{args.probe_type}','probe_grid' : ({args.probe_grid[0]},{args.probe_grid[1]}),'probe_grid_v' : '{args.probe_grid_v}','probe_harmonic_mode' : '({args.probe_harmonic_m},{args.probe_harmonic_n})','inject' : '{args.inject}'}}\n")
 	with open(os.path.join(output, 'out.csv'), file_mode) as file:
 		if not args.restart:
 			file.write("it,t,N,L,phi,omega\n")

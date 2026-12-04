@@ -493,7 +493,7 @@ class VortexPoints:
 				 probe_type:str = 'uniform', probe_v:float=0, probe_v_freq:float=0,
 				 probe_grid=None, probe_grid_v=0,
 				 gridx=None, gridy=None, grid_div=None,
-				 probe_harmonic_n:int=0, probe_harmonic_k:int=1):
+				 probe_harmonic_m:int=0, probe_harmonic_n:int=1):
 		self.walls = walls
 		self.circle = circle
 		if walls and circle:
@@ -518,8 +518,8 @@ class VortexPoints:
 		self.probe_v_freq = probe_v_freq
 		self.probe_grid = probe_grid
 		self.probe_grid_v = probe_grid_v
+		self.probe_harmonic_m = probe_harmonic_m
 		self.probe_harmonic_n = probe_harmonic_n
-		self.probe_harmonic_k = probe_harmonic_k
 
 		# TODO: Add option viable for circular boundary
 		match probe_type:
@@ -656,18 +656,18 @@ class VortexPoints:
 		separable in polar coordinates and uses Bessel functions of order
 		`n` with the `k`-th zero to define the radial structure.
 		"""
-		alpha = special.jnp_zeros(self.probe_harmonic_n, self.probe_harmonic_k)[-1]  # Get the k-th zero of the Bessel function of order n
+		alpha = special.jnp_zeros(self.probe_harmonic_m, self.probe_harmonic_n)[-1]  # Get the k-th zero of the Bessel function of order n
 		rs = np.sqrt(self.xs**2 + self.ys**2)
 		angles = np.arctan2(self.ys, self.xs)
 		omega = self.probe_v_freq * 2 * np.pi
-		J_n = special.jv(self.probe_harmonic_n, alpha * rs / (self.D / 2))
-		J_n_prime = special.jvp(self.probe_harmonic_n, alpha * rs / (self.D / 2))
+		J_n = special.jv(self.probe_harmonic_m, alpha * rs / (self.D / 2))
+		J_n_prime = special.jvp(self.probe_harmonic_m, alpha * rs / (self.D / 2))
 		T = np.cos(omega * self.t)
-		du_dr = self.probe_v * alpha / (self.D / 2) * J_n_prime * T * np.cos(self.probe_harmonic_n * angles - self.phi)
-		if self.probe_harmonic_n == 0:
+		du_dr = self.probe_v * alpha / (self.D / 2) * J_n_prime * T * np.cos(self.probe_harmonic_m * angles - self.phi)
+		if self.probe_harmonic_m == 0:
 			du_dtheta = np.zeros_like(du_dr)
 		else:
-			du_dtheta = -self.probe_v * self.probe_harmonic_n * J_n * T * np.sin(self.probe_harmonic_n * angles - self.phi)
+			du_dtheta = -self.probe_v * self.probe_harmonic_m * J_n * T * np.sin(self.probe_harmonic_m * angles - self.phi)
 		du_dx = du_dr * self.xs / rs - du_dtheta * self.ys / rs**2
 		du_dy = du_dr * self.ys / rs + du_dtheta * self.xs / rs**2
 		return du_dx, du_dy
